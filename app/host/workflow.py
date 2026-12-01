@@ -144,3 +144,52 @@ def transient_workflow(name=None):
     workflow.delay()
 
     return name
+
+def async_transient_update_workflow(name):
+
+    # run only update_host and update_aperture tasks (?)
+    # use order given by transient_workflow above
+
+    workflow = chain(
+        mwebv_transient.si(name),
+        host_match.si(name),
+        image_download.si(name),
+        host_information.si(name), 
+        # mwebv_host.si(name), # keep
+
+        group(
+            mwebv_host.si(name),
+            # chain(
+            #     global_aperture_construction.si(name),
+            #     global_aperture_photometry.si(name),
+            #     validate_global_photometry.si(name),
+            #     host_spectrum_download.si(name),
+            #     generate_thumbnail_host_spec.si(name),
+            # ),
+            chain(
+                global_aperture_construction.si(name),
+                global_aperture_photometry.si(name),
+                validate_global_photometry.si(name),
+            ),
+            chain(
+                local_aperture_photometry.si(name),
+                validate_local_photometry.si(name),
+            ),
+        ),
+        # group(
+        #     generate_thumbnail_final.si(name),
+        #     chain(
+        #         global_host_sed_fitting.si(name),
+        #         generate_thumbnail_sed_global.si(name),
+        #     ),
+        #     chain(
+        #         local_host_sed_fitting.si(name),
+        #         generate_thumbnail_sed_local.si(name),
+        #     ),
+        # ),
+        dataset_version_control.si(name),
+        final_progress.si(name),
+    )
+    workflow.delay()
+
+    return name

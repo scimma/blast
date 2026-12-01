@@ -41,6 +41,7 @@ from host.plotting_utils import render_host_spectrum_plot
 from host.tables import TransientTable
 from host.tasks import import_transient_list
 from host.tasks import retrigger_transient
+from host.tasks import retrigger_updated_transient
 from host.object_store import ObjectStore
 # from silk.profiling.profiler import silk_profile
 from django.template.loader import render_to_string
@@ -50,8 +51,9 @@ from host.decorators import log_usage_metric
 from host.host_utils import ARCSEC_DEC_IN_DEG
 from host.host_utils import ARCSEC_RA_IN_DEG
 from host.host_utils import select_cutout_aperture
-from host.transient_tasks import MWEBV_Host
-from host.transient_tasks import HostInformation
+from workflow import async_transient_update_workflow
+
+
 
 from host.log import get_logger
 logger = get_logger(__name__)
@@ -378,25 +380,27 @@ def add_transient(request):
                 'Cutout download',
                 'Transient MWEBV',
                 'Host match',
-                'Host information',
-                'Host MWEBV',
+                # 'Host information',
+                # 'Host MWEBV',
             ]
             tasknames_to_redo += [
                 'Global aperture construction',
                 'Global aperture photometry',
                 'Validate global photometry',
                 'Global host SED inference',
+                'Host information',
+                'Host MWEBV',
             ]
-            mwebv_task_register = TaskRegister.objects.get(transient=existing_transient,
-                                                           task__name='Host MWEBV')
-            mwebv_status = MWEBV_Host(existing_transient.name)._run_process(existing_transient)
-            mwebv_task_register.status = Status.objects.get(message=mwebv_status)
-            mwebv_task_register.save()
-            host_task_register = TaskRegister.objects.get(transient=existing_transient,
-                                                          task__name='Host information')
-            host_status = HostInformation(existing_transient.name)._run_process(existing_transient)
-            host_task_register.status = Status.objects.get(message=host_status)
-            host_task_register.save()
+            # mwebv_task_register = TaskRegister.objects.get(transient=existing_transient,
+            #                                                task__name='Host MWEBV')
+            # mwebv_status = MWEBV_Host(existing_transient.name)._run_process(existing_transient)
+            # mwebv_task_register.status = Status.objects.get(message=mwebv_status)
+            # mwebv_task_register.save()
+            # host_task_register = TaskRegister.objects.get(transient=existing_transient,
+            #                                               task__name='Host information')
+            # host_status = HostInformation(existing_transient.name)._run_process(existing_transient)
+            # host_task_register.status = Status.objects.get(message=host_status)
+            # host_task_register.save()
 
         if update_aperture:
             tasknames_to_skip += ['Global aperture construction']
@@ -406,9 +410,8 @@ def add_transient(request):
                 'Global host SED inference',
             ]
         # now we make sure that tasks_to_redo doesn't include anything in tasks to skip
-        for i, tnr in enumerate(tasknames_to_redo):
-            if tnr in tasknames_to_skip:
-                tasknames_to_redo.pop(i)
+        tasknames_to_redo = [tnr for tnr in tasknames_to_redo if tnr not in tasknames_to_skip]
+        
         tasknames_to_redo = np.unique(tasknames_to_redo)
         tasknames_to_skip = np.unique(tasknames_to_skip)
 
@@ -422,8 +425,10 @@ def add_transient(request):
         for tr in tasks_to_skip:
             tr.status = Status.objects.get(message='processed')
             tr.save()
+
         # Retrigger updated transients
-        retrigger_transient(transient_name=existing_transient.name)
+        async_transient_update_workflow.delay(transient_name=existing_transient.name)
+        # retrigger_updated_transient.delay(transient_name=existing_transient.name)
         return existing_transient.name
 
     errors = []
