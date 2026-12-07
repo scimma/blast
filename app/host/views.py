@@ -411,17 +411,21 @@ def add_transient(request):
             ]
         # now we make sure that tasks_to_redo doesn't include anything in tasks to skip
         tasknames_to_redo = [tnr for tnr in tasknames_to_redo if tnr not in tasknames_to_skip]
-        
+        # Discard any duplicates in the list if present
         tasknames_to_redo = np.unique(tasknames_to_redo)
         tasknames_to_skip = np.unique(tasknames_to_skip)
 
+        # Reset status of tasks that should be run again based on the updated information.
         tasks_to_redo = TaskRegister.objects.filter(transient=existing_transient,
                                                     task__name__in=tasknames_to_redo)
-        tasks_to_skip = TaskRegister.objects.filter(transient=existing_transient,
-                                                    task__name__in=tasknames_to_skip)
         for tr in tasks_to_redo:
             tr.status = Status.objects.get(message='not processed')
             tr.save()
+        # Tasks that could alter the updated information if executed should be marked as
+        # processed to ensure they will not be run upon a retrigger request, even if they
+        # originally had an error or unprocessed status.
+        tasks_to_skip = TaskRegister.objects.filter(transient=existing_transient,
+                                                    task__name__in=tasknames_to_skip)
         for tr in tasks_to_skip:
             tr.status = Status.objects.get(message='processed')
             tr.save()
@@ -554,6 +558,8 @@ def add_transient(request):
                 ])
                 for row_dict in reader:
                     try:
+                        # For each transient in the update table, update/create the associated Host object
+                        # and update/create the associated global Aperture object if necessary.
                         existing_transient = Transient.objects.get(name=row_dict['name'])
                         existing_transient, update_host, update_aperture = process_transient_update(existing_transient,
                                                                                                     row_dict)
