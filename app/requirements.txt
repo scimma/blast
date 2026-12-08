@@ -6,7 +6,7 @@ astroquery==0.4.11
 bokeh==3.9.2
 coverage==7.15.2
 crispy-bootstrap4==2026.2
-Django==5.2.16
+Django==5.2.17
 django_celery_results==2.6.0
 django-bootstrap4==26.1
 django-celery-beat==2.9.0
@@ -15,7 +15,7 @@ django-filter==26.1
 django-latexify==0.3
 django-silk==5.5.0
 django-tables2==3.0.0
-djangorestframework==3.17.1
+djangorestframework==3.18.2
 drf-spectacular==0.29.0 
 dustmaps==1.0.14
 dynesty==3.1.0
