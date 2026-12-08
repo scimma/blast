@@ -8,7 +8,7 @@ django-filter==26.1
 django-latexify==0.3
 django-silk==5.5.0
 django-tables2==3.0.0
-Django==5.2.16
+Django==5.2.17
 djangorestframework==3.18.2
 drf-spectacular==0.29.0
 furo==2025.9.25

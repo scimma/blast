@@ -14,6 +14,16 @@ Types of changes:
 - `Fixed`: for any bug fixes.
 - `Security`: in case of vulnerabilities.
 
+## [3.1.4]
+
+### Changed
+
+- Improved error handling in TNS query function
+
+### Security
+
+- Updated dependencies to address several security vulnerabilities
+
 ## [3.1.3]
 
 ### Changed
