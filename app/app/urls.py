@@ -21,12 +21,7 @@ from django.views.generic.base import RedirectView
 
 
 urlpatterns = [
-    path(
-        "favicon.ico",
-        RedirectView.as_view(
-            url=settings.STATIC_URL + "images/favicon.ico", permanent=False
-        ),
-    ),
+    path("favicon.ico", RedirectView.as_view(url=settings.STATIC_URL + "images/favicon.ico", permanent=False)),
     path("admin/", admin.site.urls, name='admin'),
     path("", include("host.urls")),
     path("api/", include("api.urls")),
