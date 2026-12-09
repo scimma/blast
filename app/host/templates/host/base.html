@@ -1,16 +1,11 @@
 {% load latexify %}
 {% load host_tags %}
+{% service_monitor_url as monitor_url %}
 <!DOCTYPE html>
 <html lang="en">
-<div id="sizer">
-  <!-- Source - https://stackoverflow.com/a/57446305 -->
-  <div class="d-block d-sm-none d-md-none d-lg-none d-xl-none" data-size="xs"></div>
-  <div class="d-none d-sm-block d-md-none d-lg-none d-xl-none" data-size="sm"></div>
-  <div class="d-none d-sm-none d-md-block d-lg-none d-xl-none" data-size="md"></div>
-  <div class="d-none d-sm-none d-md-none d-lg-block d-xl-none" data-size="lg"></div>
-  <div class="d-none d-sm-none d-md-none d-lg-none d-xl-block" data-size="xl"></div>
-</div>
 <head>
+  {% load static %}
+  <link rel="icon" type="image/x-icon" href="{% static 'images/favicon.ico' %}">
   <title>{% block title %}{% endblock %}</title>
   <!-- Bootstrap -->
   <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous"></script>
@@ -179,10 +174,17 @@
   {% load static %}
   {% include 'latexify/stylesheets.html' %}
 
-  <link rel="shortcut icon" type="image/png" href="{% static 'images/favicon.ico' %}" >
 </head>
 
 <body>
+  <div id="sizer">
+    <!-- Source - https://stackoverflow.com/a/57446305 -->
+    <div class="d-block d-sm-none d-md-none d-lg-none d-xl-none" data-size="xs"></div>
+    <div class="d-none d-sm-block d-md-none d-lg-none d-xl-none" data-size="sm"></div>
+    <div class="d-none d-sm-none d-md-block d-lg-none d-xl-none" data-size="md"></div>
+    <div class="d-none d-sm-none d-md-none d-lg-block d-xl-none" data-size="lg"></div>
+    <div class="d-none d-sm-none d-md-none d-lg-none d-xl-block" data-size="xl"></div>
+  </div>
   <nav class="navbar navbar-expand-lg navbar-dark bg-dark fixed-top">
     <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#navbar-full" aria-controls="navbar-full" aria-expanded="false" aria-label="Toggle navigation">
       <span class="navbar-toggler-icon"></span>
@@ -217,12 +219,13 @@
       </div>
       <div class="container-fluid d-flex flex-row-reverse">
         <ul class="navbar-nav ml-auto d-flex align-items-center">
+          {% if monitor_url != "" %}
           <li class="nav-item">
-            <a class="nav-link" id="status-link" href="{% service_monitor_url %}" target="_blank" title="Service Status">
+            <a class="nav-link" id="status-link" href="{{ monitor_url }}" target="_blank" title="Service Status">
               <i class="bi bi-circle-fill" id="status-icon"></i> Status
             </a>
           </li>
-
+          {% endif %}
           {% if user.is_authenticated and user.is_superuser %}
           <li class="nav-item">
             <a class="nav-link" href="{% url 'admin:index' %}"> Admin </a>
@@ -331,6 +334,7 @@
     integrity="
     sha512-as9/oV0X0fT3O2lsRUY+vLRdPV2AZ+hoJqSNfZ/XxnGDJ4rjtAIlFnuMj0Bz/dfqEA/MKO2ahlOj0pUyLqnR6A==" crossorigin="anonymous"></script>
   {% include "latexify/scripts.html" %}
+  {% if monitor_url != "" %}
   <script>
     /* Query service monitor status and indicate active incidents */
     (function () {
@@ -360,6 +364,7 @@
         });
     })();
   </script>
+  {% endif %}
   {% block script %}{% endblock %}
 </body>
 </html>
