@@ -4,6 +4,7 @@ import csv
 import io
 import base64
 import numpy as np
+from dotmap import DotMap
 from django.contrib.auth.decorators import login_required, permission_required
 from django.db.models import Q
 from django.http import HttpResponse, JsonResponse
@@ -21,6 +22,7 @@ from host.host_utils import import_transient_info
 from host.host_utils import select_aperture
 from host.host_utils import select_best_cutout
 from host.host_utils import get_latest_dataset_revision
+from host.host_utils import get_all_task_prerequisites
 from host.models import Alias
 from host.models import Aperture
 from host.models import AperturePhotometry
@@ -41,7 +43,6 @@ from host.plotting_utils import render_host_spectrum_plot
 from host.tables import TransientTable
 from host.tasks import import_transient_list
 from host.tasks import retrigger_transient
-from host.tasks import retrigger_updated_transient
 from host.object_store import ObjectStore
 # from silk.profiling.profiler import silk_profile
 from django.template.loader import render_to_string
@@ -51,10 +52,6 @@ from host.decorators import log_usage_metric
 from host.host_utils import ARCSEC_DEC_IN_DEG
 from host.host_utils import ARCSEC_RA_IN_DEG
 from host.host_utils import select_cutout_aperture
-from workflow import async_transient_update_workflow
-
-
-
 from host.log import get_logger
 logger = get_logger(__name__)
 
@@ -197,7 +194,7 @@ def add_transient(request):
                 err_msg = (f'''Transient "{transient['name']}" is within 1 arcsec of existing transient(s) '''
                            f'''{prox_trans_names}. Discarding.''')
                 logger.info(err_msg)
-                errors.append(err_msg)
+                ctx.errors.append(err_msg)
                 # Append proximate transients to the list of existing transients
                 for proximate_transient in proximate_transients:
                     if proximate_transient.name not in [tr.name for tr in existing_transients]:
@@ -253,7 +250,7 @@ def add_transient(request):
         # Parse raw string values and convert to appropriate types
         # TODO: There should be error handling here to return HTTP 400 in the case of invalid input
         transient = {}
-        print(row_dict)
+        logger.debug(f'Parsing row: {row_dict}')
         for key, value in row_dict.items():
             # Strip all extraneous space characters from string values
             transient[key] = value.strip()
@@ -283,6 +280,7 @@ def add_transient(request):
             # Update the Host object with the provided values
             for key in host_fields:
                 setattr(host, key_mapping(key), transient[key])
+            logger.debug(f'Updated host: {host.name}, {host.ra_deg}, {host.dec_deg}, {host.redshift}')
 
         # If any of the relevant aperture-related values were provided, update the associated object
         update_aperture = any([value for key, value in transient.items() if key in aperture_fields])
@@ -300,8 +298,8 @@ def add_transient(request):
                 cutout__filter=aperture_cutout.filter
             )
             # we also need to delete any global photometry associated with those apertures
-            for o in other_apertures:
-                AperturePhotometry.objects.filter(aperture=o).delete()
+            for other_aperture in other_apertures:
+                AperturePhotometry.objects.filter(aperture=other_aperture).delete()
             other_apertures.delete()
             if not update_host:
                 host = Host.objects.get(transient__name=transient['name'])
@@ -328,7 +326,6 @@ def add_transient(request):
                     semi_major_axis_arcsec=transient['aperture_semi_major_axis_arcsec'],
                     semi_minor_axis_arcsec=transient['aperture_semi_minor_axis_arcsec'],
                     type='global')
-
         # Determine which fields were updated and store in the Transient object
         ignored_fields = [
             'update_comment',
@@ -344,6 +341,9 @@ def add_transient(request):
             host.save()
         if update_aperture:
             aperture.save()
+        # If only the host name was updated, set update_host to False to avoid unnecessary recalculations.
+        significant_host_fields = [field for field in host_fields if field != 'host_name']
+        update_host = any([value for key, value in transient.items() if key in significant_host_fields])
         return existing_transient, update_host, update_aperture
 
     def retrigger_updated_transient_workflow(existing_transient, update_host, update_aperture):
@@ -354,240 +354,241 @@ def add_transient(request):
         tasknames_to_skip = []
         fields_updated = existing_transient.update_fields.split(',')
         if 'ra_deg' in fields_updated or 'dec_deg' in fields_updated:
-            tasknames_to_redo += [
-                'Transient MWEBV',
+            # If the coordinates change, reprocess the entire workflow.
+            tasknames_to_redo += [name for name in get_all_task_prerequisites().keys()]
+        if 'redshift' in fields_updated or 'host_redshift' in fields_updated:
+            # If the redshift is updated, skip the host-related tasks that could overwrite the value,
+            # and rerun local photometry and SED fitting tasks.
+            tasknames_to_skip += [
                 'Host match',
                 'Host information',
-                'Host MWEBV',
-                'Global aperture construction',
-                'Global aperture photometry',
-                'Validate global photometry',
-                'Global host SED inference',
-                'Local aperture photometry',
-                'Validate local photometry',
-                'Local host SED inference',
             ]
-        if 'redshift' in fields_updated or 'host_redshift' in fields_updated:
             tasknames_to_redo += [
-                'Global host SED inference',
                 'Local aperture photometry',
                 'Validate local photometry',
                 'Local host SED inference',
+                'Global host SED inference',
             ]
-
         if update_host:
+            # If the host info has been updated (name, position, redshift), skip host matching
+            # but rerun all other host-related calculations
             tasknames_to_skip += [
+                'Host match',
+            ]
+            tasknames_to_redo += [
                 'Cutout download',
                 'Transient MWEBV',
-                'Host match',
-                # 'Host information',
-                # 'Host MWEBV',
-            ]
-            tasknames_to_redo += [
+                'Host information',  # This task will be skipped if a redshift value was updated
+                'Host MWEBV',
                 'Global aperture construction',
                 'Global aperture photometry',
                 'Validate global photometry',
+                'Crop transient images',
                 'Global host SED inference',
-                'Host information',
-                'Host MWEBV',
+                'Host spectrum download',
+                'Generate thumbnail host spectrum',
             ]
-            # mwebv_task_register = TaskRegister.objects.get(transient=existing_transient,
-            #                                                task__name='Host MWEBV')
-            # mwebv_status = MWEBV_Host(existing_transient.name)._run_process(existing_transient)
-            # mwebv_task_register.status = Status.objects.get(message=mwebv_status)
-            # mwebv_task_register.save()
-            # host_task_register = TaskRegister.objects.get(transient=existing_transient,
-            #                                               task__name='Host information')
-            # host_status = HostInformation(existing_transient.name)._run_process(existing_transient)
-            # host_task_register.status = Status.objects.get(message=host_status)
-            # host_task_register.save()
-
         if update_aperture:
-            tasknames_to_skip += ['Global aperture construction']
+            tasknames_to_skip += [
+                'Global aperture construction',
+            ]
             tasknames_to_redo += [
                 'Global aperture photometry',
                 'Validate global photometry',
                 'Global host SED inference',
             ]
-        # now we make sure that tasks_to_redo doesn't include anything in tasks to skip
+        # Ensure that no tasks are rerun that should be skipped. Skipping tasks takes precedence over rerunning.
         tasknames_to_redo = [tnr for tnr in tasknames_to_redo if tnr not in tasknames_to_skip]
-        # Discard any duplicates in the list if present
+        # Discard any duplicates in the lists if present
         tasknames_to_redo = np.unique(tasknames_to_redo)
         tasknames_to_skip = np.unique(tasknames_to_skip)
-
         # Reset status of tasks that should be run again based on the updated information.
         tasks_to_redo = TaskRegister.objects.filter(transient=existing_transient,
                                                     task__name__in=tasknames_to_redo)
+        logger.debug(f'''Tasks to redo: {tasks_to_redo}''')
         for tr in tasks_to_redo:
             tr.status = Status.objects.get(message='not processed')
             tr.save()
         # Tasks that could alter the updated information if executed should be marked as
-        # processed to ensure they will not be run upon a retrigger request, even if they
-        # originally had an error or unprocessed status.
+        # processed to ensure they will not executed when rerunning the transient workflow,
+        # even if they originally had an error or unprocessed status.
         tasks_to_skip = TaskRegister.objects.filter(transient=existing_transient,
                                                     task__name__in=tasknames_to_skip)
+        logger.debug(f'''Tasks to skip: {tasks_to_skip}''')
         for tr in tasks_to_skip:
             tr.status = Status.objects.get(message='processed')
             tr.save()
-
-        # Retrigger updated transients
-        async_transient_update_workflow.delay(transient_name=existing_transient.name)
-        # retrigger_updated_transient.delay(transient_name=existing_transient.name)
+        # Retrigger workflows for updated transients
+        logger.info(f'''Retriggering workflow for transient "{existing_transient.name}"''')
+        retrigger_transient.delay(transient_name=existing_transient.name)
         return existing_transient.name
 
-    errors = []
-    defined_transient_names = []
-    imported_transient_names = []
-    file_imported_transient_names = []
-    existing_transient_names = []
-    transients_not_found = []
-    transients_to_update = []
+    def add_by_archive_file(ctx):
+        """Import transient dataset from an uploaded archive file"""
+        logger.debug('Importing transient from uploaded archive file...')
+        ctx.file_imported_transient_names, import_failures = import_transient_info(request.FILES["file"])
+        for import_failure in import_failures:
+            ctx.errors.append(f'''Failed to import "{import_failure['transient_name']}": '''
+                              f'''"{import_failure['err_msg']}"''')
+        return ctx
 
-    if request.method == "POST":
-        form = TransientUploadForm(request.POST, request.FILES)
-        if form.is_valid():
-            tns_names = form.cleaned_data["tns_names"]
-            full_info = form.cleaned_data["full_info"]
-            update_info = form.cleaned_data["update_info"]
+    def add_by_name(ctx):
+        """Schedule a list of transient names to be imported from TNS asynchronously"""
+        transient_names = [transient_name.strip() for transient_name in tns_names.splitlines()]
+        ctx.existing_transient_names, ctx.imported_transient_names, identify_errors = identify_existing_transients([{
+            'name': name,
+            'ra_deg': None,
+            'dec_deg': None,
+        } for name in transient_names])
+        ctx.errors.extend(identify_errors)
+        # Trigger import and processing of new transients
+        import_transient_list.delay(ctx.imported_transient_names)
+        return ctx
 
-            # Import transient dataset from an uploaded archive file
-            if "file" in request.FILES:
-                logger.debug('Importing transient from uploaded archive file...')
-                file_imported_transient_names, import_failures = import_transient_info(request.FILES["file"])
-                for import_failure in import_failures:
-                    errors.append(f'''Failed to import "{import_failure['transient_name']}": '''
-                                  f'''"{import_failure['err_msg']}"''')
-            # Schedule a list of transient names to be imported from TNS asynchronously
-            elif tns_names:
-                transient_names = [transient_name.strip() for transient_name in tns_names.splitlines()]
-                existing_transient_names, imported_transient_names, identify_errors = identify_existing_transients([{
-                    'name': name,
-                    'ra_deg': None,
-                    'dec_deg': None,
-                } for name in transient_names])
-                errors.extend(identify_errors)
-                # Trigger import and processing of new transients
-                import_transient_list.delay(imported_transient_names)
-            # Add transients from data input as a CSV-formatted table
-            elif full_info:
-                trans_info_set = []
-                reader = csv.DictReader(io.StringIO(full_info), fieldnames=[
-                    'name',
-                    'ra',
-                    'dec',
-                    'redshift',
-                    'specclass',
-                    'display_name',
-                ])
-                for transient in reader:
-                    try:
-                        if transient['display_name'].lower().strip() == "none":
-                            display_name = None
-                        else:
-                            display_name = transient['display_name'].strip()
-                        if transient['specclass'].lower().strip() == "none":
-                            spectroscopic_class = None
-                        else:
-                            spectroscopic_class = transient['specclass'].strip()
-                        if transient['redshift'].lower().strip() == "none":
-                            redshift = None
-                        else:
-                            redshift = float(transient['redshift'].strip())
-                        trans_info = {
-                            "name": transient['name'].strip(),
-                            "ra_deg": float(transient['ra'].strip()),
-                            "dec_deg": float(transient['dec'].strip()),
-                            "redshift": redshift,
-                            "spectroscopic_class": spectroscopic_class,
-                            "tns_id": 0,
-                            "tns_prefix": "",
-                            "added_by": request.user,
-                            "display_name": display_name,
-                        }
-                    except Exception as err:
-                        err_msg = f'''Error parsing line "{transient}": {err}'''
-                        logger.error(err_msg)
-                        errors.append(err_msg)
-                        continue
-                    trans_info_set.append(trans_info)
-                transient_names = [trans_info['name'] for trans_info in trans_info_set]
-                existing_transient_names, new_transient_names, identify_errors = identify_existing_transients([{
-                    'name': trans_info['name'],
-                    'ra_deg': trans_info['ra_deg'],
-                    'dec_deg': trans_info['dec_deg'],
-                } for trans_info in trans_info_set])
-                errors.extend(identify_errors)
-                for transient_name in new_transient_names:
-                    trans_info = [trans_info for trans_info in trans_info_set
-                                  if trans_info['name'] == transient_name][0]
-                    trans_name = trans_info["name"]
-                    try:
-                        # This appears redundant to the lower-lever validation of new Transient objects,
-                        # but it allows us to provide the user specific error information.
-                        Transient.validate_name(trans_name)
-                    except ValidationError as err:
-                        logger.error(err.message)
-                        errors.append(err.message)
-                        continue
-                    try:
-                        Transient.objects.create(**trans_info)
-                        defined_transient_names += [trans_name]
-                    except Exception as err:
-                        err_msg = f'Error creating transient: {err}'
-                        logger.error(err_msg)
-                        errors.append(err_msg)
-                # Trigger processing of new transients
-                import_transient_list.delay(defined_transient_names)
-            # update transient or host properties
-            elif update_info:
+    def add_by_manual_info(ctx):
+        """Add transients from data input as a CSV-formatted table"""
+        trans_info_set = []
+        reader = csv.DictReader(io.StringIO(full_info), fieldnames=[
+            'name',
+            'ra',
+            'dec',
+            'redshift',
+            'specclass',
+            'display_name',
+        ])
+        for transient in reader:
+            try:
+                if transient['display_name'].lower().strip() == "none":
+                    display_name = None
+                else:
+                    display_name = transient['display_name'].strip()
+                if transient['specclass'].lower().strip() == "none":
+                    spectroscopic_class = None
+                else:
+                    spectroscopic_class = transient['specclass'].strip()
+                if transient['redshift'].lower().strip() == "none":
+                    redshift = None
+                else:
+                    redshift = float(transient['redshift'].strip())
+                trans_info = {
+                    "name": transient['name'].strip(),
+                    "ra_deg": float(transient['ra'].strip()),
+                    "dec_deg": float(transient['dec'].strip()),
+                    "redshift": redshift,
+                    "spectroscopic_class": spectroscopic_class,
+                    "tns_id": 0,
+                    "tns_prefix": "",
+                    "added_by": request.user,
+                    "display_name": display_name,
+                }
+            except Exception as err:
+                err_msg = f'''Error parsing line "{transient}": {err}'''
+                logger.error(err_msg)
+                ctx.errors.append(err_msg)
+                continue
+            trans_info_set.append(trans_info)
+        ctx.existing_transient_names, new_transient_names, identify_errors = identify_existing_transients([{
+            'name': trans_info['name'],
+            'ra_deg': trans_info['ra_deg'],
+            'dec_deg': trans_info['dec_deg'],
+        } for trans_info in trans_info_set])
+        ctx.errors.extend(identify_errors)
+        for transient_name in new_transient_names:
+            trans_info = [trans_info for trans_info in trans_info_set
+                          if trans_info['name'] == transient_name][0]
+            trans_name = trans_info["name"]
+            try:
+                # This appears redundant to the lower-lever validation of new Transient objects,
+                # but it allows us to provide the user specific error information.
+                Transient.validate_name(trans_name)
+            except ValidationError as err:
+                logger.error(err.message)
+                ctx.errors.append(err.message)
+                continue
+            try:
+                Transient.objects.create(**trans_info)
+                ctx.defined_transient_names += [trans_name]
+            except Exception as err:
+                err_msg = f'Error creating transient: {err}'
+                logger.error(err_msg)
+                ctx.errors.append(err_msg)
+        # Trigger processing of new transients
+        import_transient_list.delay(ctx.defined_transient_names)
+        # update transient or host properties
+        return ctx
 
-                reader = csv.DictReader(io.StringIO(update_info), fieldnames=[
-                    'name',
-                    'ra_deg',
-                    'dec_deg',
-                    'redshift',
-                    'specclass',
-                    'host_name',
-                    'host_ra_deg',
-                    'host_dec_deg',
-                    'host_redshift',
-                    'aperture_semi_major_axis_arcsec',
-                    'aperture_semi_minor_axis_arcsec',
-                    'aperture_orientation_deg',
-                    'update_comment',
-                ])
-                for row_dict in reader:
-                    try:
-                        # For each transient in the update table, update/create the associated Host object
-                        # and update/create the associated global Aperture object if necessary.
-                        existing_transient = Transient.objects.get(name=row_dict['name'])
-                        existing_transient, update_host, update_aperture = process_transient_update(existing_transient,
-                                                                                                    row_dict)
-                        transients_to_update.append(retrigger_updated_transient_workflow(
-                            existing_transient, update_host, update_aperture))
-                    except Transient.DoesNotExist:
-                        transients_not_found += [row_dict['name']]
-                        continue
-                    except Exception as err:
-                        err_msg = f'''Error parsing line "{row_dict}": {err}'''
-                        logger.error(err_msg)
-                        errors.append(err_msg)
-                        continue
+    def update_existing(ctx):
+        """Update existing transients from data input as a CSV-formatted table"""
+        reader = csv.DictReader(io.StringIO(update_info), fieldnames=[
+            'name',
+            'ra_deg',
+            'dec_deg',
+            'redshift',
+            'specclass',
+            'host_name',
+            'host_ra_deg',
+            'host_dec_deg',
+            'host_redshift',
+            'aperture_semi_major_axis_arcsec',
+            'aperture_semi_minor_axis_arcsec',
+            'aperture_orientation_deg',
+            'update_comment',
+        ])
+        for row_dict in reader:
+            try:
+                # For each transient in the update table, update/create the associated Host object
+                # and update/create the associated global Aperture object if necessary.
+                existing_transient = Transient.objects.get(name=row_dict['name'])
+                existing_transient, update_host, update_aperture = process_transient_update(existing_transient,
+                                                                                            row_dict)
+                ctx.updated_transient_names.append(retrigger_updated_transient_workflow(existing_transient,
+                                                                                        update_host,
+                                                                                        update_aperture))
+            except Transient.DoesNotExist:
+                ctx.not_existing_transient_names += [row_dict['name']]
+                continue
+            except Exception as err:
+                err_msg = f'''Error parsing line "{row_dict}": {err}'''
+                logger.error(err_msg)
+                ctx.errors.append(err_msg)
+                continue
+        return ctx
 
-    else:
-        form = TransientUploadForm()
+    # Initialize context for HTML template
+    ctx = DotMap({
+        "errors": [],
+        "defined_transient_names": [],
+        "imported_transient_names": [],
+        "file_imported_transient_names": [],
+        "existing_transient_names": [],
+        "not_existing_transient_names": [],
+        "updated_transient_names": [],
+    })
+    # Display empty form awaiting input
+    if request.method != "POST":
+        ctx.form = TransientUploadForm()
+        return render(request, "add_transient.html", ctx)
+    # Process submitted form data
+    ctx.form = TransientUploadForm(request.POST, request.FILES)
+    if not ctx.form.is_valid():
+        return render(request, "add_transient.html", ctx)
+    tns_names = ctx.form.cleaned_data["tns_names"]
+    full_info = ctx.form.cleaned_data["full_info"]
+    update_info = ctx.form.cleaned_data["update_info"]
 
-    context = {
-        "form": form,
-        "errors": errors,
-        "defined_transient_names": defined_transient_names,
-        "imported_transient_names": imported_transient_names,
-        "file_imported_transient_names": file_imported_transient_names,
-        "existing_transient_names": existing_transient_names,
-        "not_existing_transient_names": transients_not_found,
-        "updated_transient_names": transients_to_update,
-    }
-    return render(request, "add_transient.html", context)
+    if "file" in request.FILES:
+        # Import transient dataset from an uploaded archive file
+        ctx = add_by_archive_file(ctx)
+    elif tns_names:
+        # Schedule a list of transient names to be imported from TNS asynchronously
+        ctx = add_by_name(ctx)
+    elif full_info:
+        # Add transients from data input as a CSV-formatted table
+        ctx = add_by_manual_info(ctx)
+    elif update_info:
+        # Update existing transients from data input as a CSV-formatted table
+        ctx = update_existing(ctx)
+    return render(request, "add_transient.html", ctx)
 
 
 # @silk_profile(name="Transient result for some transient")

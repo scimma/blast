@@ -37,6 +37,11 @@ def retrigger_transient_view(request=None, transient_name=''):
     return retrigger_transient(request, transient_name)
 
 
+@shared_task(
+    name="Retrigger transient workflow",
+    time_limit=task_time_limit,
+    soft_time_limit=task_soft_time_limit,
+)
 def retrigger_transient(request=None, transient_name=''):
     assert transient_name
     result = None
