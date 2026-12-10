@@ -14,6 +14,16 @@ Types of changes:
 - `Fixed`: for any bug fixes.
 - `Security`: in case of vulnerabilities.
 
+## [3.1.6]
+
+### Changed
+
+- Improved the function that handles user-submitted transient updates.
+  Workflow tasks are no longer run synchronously by the HTTP request handler process.
+  The algorithm for resetting workflow task statuses based on submitted info was revised
+  to ensure the input values are not reverted and to recalculate quantities
+  that might change based the updates.
+
 ## [3.1.5]
 
 ### Added
