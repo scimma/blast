@@ -1,7 +1,6 @@
 from django.test import TestCase
 from textwrap import dedent
 from django.contrib.auth.models import User
-from django.db.models import Q
 from ..host_utils import import_transient_info
 from host.models import Transient
 from host.models import Aperture
@@ -42,6 +41,7 @@ class ModifyTransientTest(TestCase):
             'update_info': dedent("""
                 2026dix,None,None,0.05,SN Ia,None,None,None,None,None,None,None,z and class test
                 2026dgt,None,None,None,None,None,132.3561625,29.5105694,None,5,5,0,host pos test
+                2026dkf,None,None,None,None,NewHostName,None,None,None,None,None,None,host name only test
             """)})
         self.assertEqual(response.status_code, 200)
         # Check that transients were updated
@@ -66,47 +66,57 @@ class ModifyTransientTest(TestCase):
         self.assertEqual(aperture.semi_minor_axis_arcsec, 5)
         self.assertEqual(aperture.orientation_deg, 0)
 
-        # check that 2026dix tasks set to unprocessed
-        tasks_not_processed = TaskRegister.objects.filter(transient__name='2026dix', task__name__in=[
-            'Global host SED inference', 'Local aperture photometry',
-            'Validate local photometry', 'Local host SED inference'
-        ]
-        )
-        for t in tasks_not_processed:
-            self.assertEqual(t.status.message, 'not processed')
+        # Check that 2026dix tasks to be rerun are set to unprocessed
+        trs = TaskRegister.objects.filter(transient__name='2026dix')
+        for tr in trs.filter(task__name__in=[
+            'Global host SED inference',
+            'Local aperture photometry',
+            'Validate local photometry',
+            'Local host SED inference',
+        ]):
+            self.assertEqual(tr.status.message, 'not processed')
+        # Check that 2026dix tasks to be skipped are set to processed
+        for tr in trs.filter(task__name__in=[
+            'Host match',
+            'Host information',
+        ]):
+            self.assertEqual(tr.status.message, 'processed')
 
-        tasks_processed = TaskRegister.objects.filter(transient__name='2026dix').filter(
-            ~Q(
-                task__name__in=[
-                    'Global host SED inference', 'Local aperture photometry',
-                    'Validate local photometry', 'Local host SED inference'
-                ]
-            )
-        )
-        for t in tasks_processed:
-            self.assertEqual(t.status.message, 'processed')
-
-        # check that 2026dgt tasks set to unprocessed
-        tasks_not_processed = TaskRegister.objects.filter(transient__name='2026dgt', task__name__in=[
+        # Check that 2026dgt tasks to be rerun are set to unprocessed
+        trs = TaskRegister.objects.filter(transient__name='2026dgt')
+        for tr in trs.filter(task__name__in=[
+            'Cutout download',
+            'Transient MWEBV',
+            'Host information',
+            'Host MWEBV',
             'Global aperture photometry',
             'Validate global photometry',
-            'Global host SED inference'
-        ]
-        )
-        for t in tasks_not_processed:
-            self.assertEqual(t.status.message, 'not processed')
+            'Crop transient images',
+            'Global host SED inference',
+            'Host spectrum download',
+            'Generate thumbnail host spectrum',
+        ]):
+            self.assertEqual(tr.status.message, 'not processed')
+        # Check that 2026dgt tasks to be skipped are set to processed
+        for tr in trs.filter(task__name__in=[
+            'Host match',
+            'Global aperture construction',
+        ]):
+            self.assertEqual(tr.status.message, 'processed')
 
-        tasks_processed = TaskRegister.objects.filter(transient__name='2026dgt').filter(
-            ~Q(
-                task__name__in=[
-                    'Global aperture photometry',
-                    'Validate global photometry',
-                    'Global host SED inference'
-                ]
-            )
-        )
-        for t in tasks_processed:
-            self.assertEqual(t.status.message, 'processed')
+        # Check that 2026dkf tasks to be rerun are set to unprocessed
+        trs = TaskRegister.objects.filter(transient__name='2026dkf')
+        for tr in trs.filter(task__name__in=[
+            'Global aperture photometry',
+            'Validate global photometry',
+            'Global host SED inference',
+        ]):
+            self.assertEqual(tr.status.message, 'not processed')
+        # Check that 2026dkf tasks to be skipped are set to processed
+        for tr in trs.filter(task__name__in=[
+            'Global aperture construction',
+        ]):
+            self.assertEqual(tr.status.message, 'processed')
 
 
 class AddTransientTest(TestCase):

@@ -108,9 +108,6 @@ def transient_workflow(name=None):
                 group(
                     mwebv_host.si(name),
                     chain(
-                        global_aperture_construction.si(name),
-                        global_aperture_photometry.si(name),
-                        validate_global_photometry.si(name),
                         host_spectrum_download.si(name),
                         generate_thumbnail_host_spec.si(name),
                     ),
