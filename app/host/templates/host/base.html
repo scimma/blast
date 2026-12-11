@@ -1,16 +1,11 @@
 {% load latexify %}
 {% load host_tags %}
+{% service_monitor_url as monitor_url %}
 <!DOCTYPE html>
 <html lang="en">
-<div id="sizer">
-  <!-- Source - https://stackoverflow.com/a/57446305 -->
-  <div class="d-block d-sm-none d-md-none d-lg-none d-xl-none" data-size="xs"></div>
-  <div class="d-none d-sm-block d-md-none d-lg-none d-xl-none" data-size="sm"></div>
-  <div class="d-none d-sm-none d-md-block d-lg-none d-xl-none" data-size="md"></div>
-  <div class="d-none d-sm-none d-md-none d-lg-block d-xl-none" data-size="lg"></div>
-  <div class="d-none d-sm-none d-md-none d-lg-none d-xl-block" data-size="xl"></div>
-</div>
 <head>
+  {% load static %}
+  <link rel="icon" type="image/x-icon" href="{% static 'images/favicon.ico' %}">
   <title>{% block title %}{% endblock %}</title>
   <!-- Bootstrap -->
   <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous"></script>
@@ -168,15 +163,28 @@
     font-size: 0.8rem;
     margin-top: 1rem;
   }
+  code {
+    color:#d15e00;
+  }
+  #status-link {
+    display: none;
+  }
 </style>
   {% load bootstrap4 %}
   {% load static %}
   {% include 'latexify/stylesheets.html' %}
 
-  <link rel="shortcut icon" type="image/png" href="{% static 'images/favicon.ico' %}" >
 </head>
 
 <body>
+  <div id="sizer">
+    <!-- Source - https://stackoverflow.com/a/57446305 -->
+    <div class="d-block d-sm-none d-md-none d-lg-none d-xl-none" data-size="xs"></div>
+    <div class="d-none d-sm-block d-md-none d-lg-none d-xl-none" data-size="sm"></div>
+    <div class="d-none d-sm-none d-md-block d-lg-none d-xl-none" data-size="md"></div>
+    <div class="d-none d-sm-none d-md-none d-lg-block d-xl-none" data-size="lg"></div>
+    <div class="d-none d-sm-none d-md-none d-lg-none d-xl-block" data-size="xl"></div>
+  </div>
   <nav class="navbar navbar-expand-lg navbar-dark bg-dark fixed-top">
     <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#navbar-full" aria-controls="navbar-full" aria-expanded="false" aria-label="Toggle navigation">
       <span class="navbar-toggler-icon"></span>
@@ -195,7 +203,7 @@
               <div class="dropdown-divider"></div>
               <a class="dropdown-item" target="_blank" title="Docs" href="https://blast.readthedocs.io/en/latest/"><i class="bi bi-book-half"></i>&nbsp;&nbsp; Docs</a>
               <a class="dropdown-item" target="_blank" title="Source code" href="https://github.com/scimma/blast"><i class="bi-github" role="img" aria-label="GitHub"></i>&nbsp;&nbsp; Source Code</a>
-              <a class="dropdown-item" target="_blank" title="API explorer" href="{% url 'swagger-ui' %}"><i class="bi-binoculars-fill" role="img" aria-label="Swagger"></i>&nbsp;&nbsp; API explorer</a>
+              <a class="dropdown-item" target="_blank" title="API explorer" href="{% url 'api-explorer' %}"><i class="bi-binoculars-fill" role="img" aria-label="Swagger"></i>&nbsp;&nbsp; API explorer</a>
             </div>
           </li>
           <li class="nav-item">
@@ -211,10 +219,24 @@
       </div>
       <div class="container-fluid d-flex flex-row-reverse">
         <ul class="navbar-nav ml-auto d-flex align-items-center">
-          
+          {% if monitor_url != "" %}
+          <li class="nav-item">
+            <a class="nav-link" id="status-link" href="{{ monitor_url }}" target="_blank" title="Service Status">
+              <i class="bi bi-circle-fill" id="status-icon"></i> Status
+            </a>
+          </li>
+          {% endif %}
           {% if user.is_authenticated and user.is_superuser %}
           <li class="nav-item">
             <a class="nav-link" href="{% url 'admin:index' %}"> Admin </a>
+          </li>
+          {% endif %}
+          {% if user.is_authenticated %}
+          <li class="nav-item">
+            <a class="nav-link" href="{% url 'api_token' %}">
+              <i class="bi bi-passport"></i>
+                API token
+            </a>
           </li>
           {% endif %}
           <li class="nav-item">
@@ -282,7 +304,9 @@
                 <a href="https://ncsa.illinois.edu/">UIUC:NCSA</a>:<a href="https://caps.ncsa.illinois.edu/">CAPS</a> /
                 <a href="https://www.scimma.org/">SCIMMA</a>
               </span>
-              <span class="text-muted"><span style="font-size: 1.2rem; color: #c9c9c9">//</span> <a href="https://github.com/scimma/blast/releases/tag/{% app_version "v" %}">{% app_version "v" %}</a></span>
+              <span class="text-muted"><span style="font-size: 1.2rem; color: #c9c9c9">//</span>
+                <a href="https://github.com/scimma/blast/blob/{% app_version 'v' %}/CHANGELOG.md">{% app_version "v" %}</a>
+              </span>
             </span>
           </span>
         </div>
@@ -310,6 +334,37 @@
     integrity="
     sha512-as9/oV0X0fT3O2lsRUY+vLRdPV2AZ+hoJqSNfZ/XxnGDJ4rjtAIlFnuMj0Bz/dfqEA/MKO2ahlOj0pUyLqnR6A==" crossorigin="anonymous"></script>
   {% include "latexify/scripts.html" %}
+  {% if monitor_url != "" %}
+  <script>
+    /* Query service monitor status and indicate active incidents */
+    (function () {
+      const link = document.getElementById("status-link");
+      const icon = document.getElementById("status-icon");
+
+      const error_types = ['info', 'warning', 'danger']; // Uptime Kuma incident types
+      fetch("{% url 'status_monitor_proxy' %}")
+        .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(data => {
+          const active_incidents = (data.incidents || []).filter(i => i.active);
+          if (active_incidents.length === 0) {
+            icon.classList.add('text-success');
+            link.title = 'All systems operational';
+            document.getElementById("status-link").style.display = "none"
+            return;
+          }
+          document.getElementById("status-link").style.display = "block"
+          const worst = active_incidents.map(i => i.style).reduce((a,b) => error_types.indexOf(b) > error_types.indexOf(a) ? b : a);
+          icon.classList.add(error_types.includes(worst) ? 'text-' + worst : 'text-warning');
+          link.title = active_incidents.map(i => i.title).join('\n');
+        })
+        .catch(err => {
+          console.error('Status check failed:', err);
+          icon.classList.add('text-muted');
+          link.title = 'Status monitor unreachable';
+        });
+    })();
+  </script>
+  {% endif %}
   {% block script %}{% endblock %}
 </body>
 </html>

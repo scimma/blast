@@ -4,12 +4,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gfortran \
     && rm -rf /var/lib/apt/lists/*
 
-# Run "mc version" to ensure that the client executes without error
-RUN curl -L https://dl.min.io/client/mc/release/linux-amd64/mc \
-    -o /usr/local/bin/mc && \
-    chmod +x /usr/local/bin/mc && \
-    mc version > /dev/null
-
 RUN pip install --upgrade pip
 COPY ./requirements.txt /requirements.txt
 RUN echo "scikit-build-core<0.8" > /build-constraints.txt && \
@@ -33,8 +27,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive && apt-get install -y --no-
     && rm -rf /var/lib/apt/list/*
 
 # Mozilla geckodriver is required for thumbnail generation
-RUN wget https://github.com/mozilla/geckodriver/releases/download/v0.36.0/geckodriver-v0.36.0-linux64.tar.gz && \
-    tar -xvzf geckodriver-v0.36.0-linux64.tar.gz && \
+RUN wget https://github.com/mozilla/geckodriver/releases/download/v0.37.1/geckodriver-v0.37.1-linux64.tar.gz && \
+    tar -xvzf geckodriver-v0.37.1-linux64.tar.gz && \
     chmod +x geckodriver && \
     mv geckodriver /usr/local/bin/
 

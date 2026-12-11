@@ -38,40 +38,38 @@ def query_tns(data, headers, search_url):
     """
     Query the TNS server
     """
-
-    response = requests.post(search_url, headers=headers, data=data)
-    response_json = json.loads(response.text)
-
-    response_message = response_json.get("id_message")
-    response_id_code = response_json.get("id_code")
-
-    response_status_good = response_id_code == 200
-    data = response_json.get("data", {}) if response_status_good else []
-    response_reset_time = response.headers['x-rate-limit-reset']
+    response_message = ""
+    response_id_code = 0
+    data = []
+    response_reset_time = 60
     try:
-        response_reset_time = int(response_reset_time)
-    except ValueError:
-        # If the reset time is for some reason not an integer value, set to the default value.
-        # See https://www.wis-tns.org/comment/26286#comment-26286 for details.
-        response_reset_time = 60
-
-    response_return = {
+        response = requests.post(search_url, headers=headers, data=data)
+        response_json = json.loads(response.text)
+        response_message = response_json.get("id_message", response_message)
+        response_id_code = response_json.get("id_code", response_id_code)
+        data = response_json.get("data", data) if response_id_code == 200 else data
+        try:
+            response_reset_time = int(response.headers['x-rate-limit-reset'])
+        except Exception as err:
+            # If the reset time is for some reason not an integer value, set to the default value.
+            # See https://www.wis-tns.org/comment/26286#comment-26286 for details.
+            logger.error(f'Error parsing header "x-rate-limit-reset": {err}')
+    except Exception as err:
+        logger.error(f'Error querying TNS: {err}')
+    return {
         "response_message": response_message,
         "response_id_code": response_id_code,
         "data": data,
         "response_reset_time": response_reset_time,
     }
-    return response_return
 
 
 def rate_limit_query_tns(data, headers, search_url):
     """
     Query TNS but wait if we have reached too many api requests.
     """
-    timeout = settings.QUERY_TIMEOUT
-    time_start = time.time()
     logger.debug('''Aquiring TNS query lock...''')
-    while timeout > time.time() - time_start:
+    while True:
         # Wait until a TNS query lock is acquired
         if TaskLock.objects.request_lock('tns_query'):
             break
@@ -88,14 +86,15 @@ def rate_limit_query_tns(data, headers, search_url):
         TaskLock.objects.release_lock('tns_query')
         return []
     try:
-        # Query the TNS server. Resend request after the indicated delay if a rate limiting HTTP code 429 is received.
-        response = query_tns(data, headers, search_url)
-        too_many_requests = response["response_id_code"] == 429
-        while too_many_requests:
-            time_util_rest = response["response_reset_time"]
-            time.sleep(time_util_rest + 1)
+        # Query the TNS server. Resend request after the indicated delay if a rate limiting HTTP code 429 is received
+        # or a timeout occurs.
+        while True:
             response = query_tns(data, headers, search_url)
             too_many_requests = response["response_id_code"] == 429
+            server_error = response["response_id_code"] in range(500, 600)
+            if not (too_many_requests or server_error):
+                break
+            time.sleep(response["response_reset_time"] + 1)
     finally:
         # Release the TNS query lock
         logger.debug('''Releasing TNS query lock...''')

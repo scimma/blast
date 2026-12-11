@@ -15,6 +15,8 @@ from django.shortcuts import get_object_or_404
 from django.shortcuts import render
 from django.urls import reverse_lazy
 from django.core.exceptions import ValidationError
+from django.core.cache import cache
+import urllib.request
 from django_tables2 import RequestConfig
 from host.forms import ImageGetForm
 from host.forms import TransientUploadForm
@@ -23,6 +25,7 @@ from host.aperture_utils import cutout_wcs
 from host.host_utils import import_transient_info
 from host.host_utils import select_aperture
 from host.host_utils import select_best_cutout
+from host.host_utils import get_latest_dataset_revision
 from host.models import Alias
 from host.models import Aperture
 from host.models import AperturePhotometry
@@ -44,7 +47,7 @@ from host.tables import TransientTable
 from host.tasks import import_transient_list
 from host.tasks import retrigger_transient
 from host.object_store import ObjectStore
-from silk.profiling.profiler import silk_profile
+# from silk.profiling.profiler import silk_profile
 from django.template.loader import render_to_string
 from django.conf import settings
 from celery import shared_task
@@ -142,7 +145,7 @@ class TransientFilter(django_filters.FilterSet):
         return qs
 
 
-@silk_profile(name="List transients")
+# @silk_profile(name="List transients")
 @log_usage_metric()
 def transient_list(request):
     transients = Transient.objects.order_by("-public_timestamp")
@@ -155,87 +158,10 @@ def transient_list(request):
     return render(request, "transient_list.html", context)
 
 
-def retrigger_updated_transient_workflow(existing_transient, update_host, update_aperture):
-    # reset the relevant task statuses to "not processed" so that they can be re-triggered.
-    # this is a pretty annoying set of logic, the goal is not to reprocess any jobs that
-    # would override the customized data
-    tasknames_to_redo = []
-    tasknames_to_skip = []
-    fields_updated = existing_transient.update_fields.split(',')
-    if 'ra_deg' in fields_updated or 'dec_deg' in fields_updated:
-        tasknames_to_redo += [
-            'Transient MWEBV',
-            'Host match',
-            'Host information',
-            'Host MWEBV',
-            'Global aperture construction',
-            'Global aperture photometry',
-            'Validate global photometry',
-            'Global host SED inference',
-            'Local aperture photometry',
-            'Validate local photometry',
-            'Local host SED inference',
-        ]
-    if 'redshift' in fields_updated or 'host_redshift' in fields_updated:
-        tasknames_to_redo += [
-            'Global host SED inference',
-            'Local aperture photometry',
-            'Validate local photometry',
-            'Local host SED inference',
-        ]
+@login_required
+def api_token(request):
+    return render(request, "api_token.html", {})
 
-    if update_host:
-        tasknames_to_skip += [
-            'Cutout download',
-            'Transient MWEBV',
-            'Host match',
-            'Host information',
-            'Host MWEBV',
-        ]
-        tasknames_to_redo += [
-            'Global aperture construction',
-            'Global aperture photometry',
-            'Validate global photometry',
-            'Global host SED inference',
-        ]
-        mwebv_task_register = TaskRegister.objects.get(transient=existing_transient,
-                                                        task__name='Host MWEBV')
-        mwebv_status = MWEBV_Host(existing_transient.name)._run_process(existing_transient)
-        mwebv_task_register.status = Status.objects.get(message=mwebv_status)
-        mwebv_task_register.save()
-        host_task_register = TaskRegister.objects.get(transient=existing_transient,
-                                                        task__name='Host information')
-        host_status = HostInformation(existing_transient.name)._run_process(existing_transient)
-        host_task_register.status = Status.objects.get(message=host_status)
-        host_task_register.save()
-
-    if update_aperture:
-        tasknames_to_skip += ['Global aperture construction']
-        tasknames_to_redo += [
-            'Global aperture photometry',
-            'Validate global photometry',
-            'Global host SED inference',
-        ]
-    # now we make sure that tasks_to_redo doesn't include anything in tasks to skip
-    for i, tnr in enumerate(tasknames_to_redo):
-        if tnr in tasknames_to_skip:
-            tasknames_to_redo.pop(i)
-    tasknames_to_redo = np.unique(tasknames_to_redo)
-    tasknames_to_skip = np.unique(tasknames_to_skip)
-
-    tasks_to_redo = TaskRegister.objects.filter(transient=existing_transient,
-                                                task__name__in=tasknames_to_redo)
-    tasks_to_skip = TaskRegister.objects.filter(transient=existing_transient,
-                                                task__name__in=tasknames_to_skip)
-    for tr in tasks_to_redo:
-        tr.status = Status.objects.get(message='not processed')
-        tr.save()
-    for tr in tasks_to_skip:
-        tr.status = Status.objects.get(message='processed')
-        tr.save()
-    # Retrigger updated transients
-    retrigger_transient(transient_name=existing_transient.name)
-    return existing_transient.name
 
 @permission_required("host.upload_transient", raise_exception=True)
 @log_usage_metric()
@@ -576,8 +502,8 @@ def add_transient(request):
     return render(request, "add_transient.html", context)
 
 
+# @silk_profile(name="Transient result for some transient")
 @log_usage_metric()
-@silk_profile(name="Transient result for some transient")
 def results(request, transient_name):
     param_var_ptype = (
         [
@@ -743,6 +669,9 @@ def results(request, transient_name):
 
         sed_obj = SEDFittingResult.objects.filter(transient=transient, aperture__type__exact=scope)
         results = ()
+        obj_id = None
+        if sed_obj.exists():
+            obj_id = sed_obj[0].id
         if category == 'base':
             # Compile spectral energy distribution results
             for param, var, ptype in zip(*param_var_ptype):
@@ -769,7 +698,7 @@ def results(request, transient_name):
                             sh.logsfr_tmax
                         ),
                     )
-        return results
+        return results, obj_id
 
     # Acquire the transient object or return 404 not found
     try:
@@ -889,8 +818,14 @@ def results(request, transient_name):
         except Exception as err:
             logger.error(f'''Error rendering host spectrum plot: {err}''')
             interactive_host_spec_plot = {}
-
+    # Determine latest dataset revision (consistent with displayed data)
+    dataset_revision = get_latest_dataset_revision(transient.name)
+    dataset_version = dataset_revision.revision if dataset_revision else 0
     # Construct the Django render() function context
+    results_local_sed_results, obj_id_local_sed_results = compile_sed_results(transient, 'base', 'local')
+    results_global_sed_results, obj_id_global_sed_results = compile_sed_results(transient, 'base', 'global')
+    results_local_sfh_results, obj_id_local_sfh_results = compile_sed_results(transient, 'sfh', 'local')
+    results_global_sfh_results, obj_id_global_sfh_results = compile_sed_results(transient, 'sfh', 'global')
     context = {
         **{
             "transient": transient,
@@ -901,15 +836,18 @@ def results(request, transient_name):
             "cutout_ids": cutout_ids,
             "local_aperture": local_aperture[0] if local_aperture.exists() else None,
             "global_aperture": global_aperture[0] if global_aperture.exists() else None,
-            "local_sed_results": compile_sed_results(transient, 'base', 'local'),
-            "global_sed_results": compile_sed_results(transient, 'base', 'global'),
-            "local_sfh_results": compile_sed_results(transient, 'sfh', 'local'),
-            "global_sfh_results": compile_sed_results(transient, 'sfh', 'global'),
+            "local_sed_results": results_local_sed_results,
+            "global_sed_results": results_global_sed_results,
+            "local_sfh_results": results_local_sfh_results,
+            "global_sfh_results": results_global_sfh_results,
+            "obj_id_local_sed_results": obj_id_local_sed_results,
+            "obj_id_global_sed_results": obj_id_global_sed_results,
             "is_auth": request.user.is_authenticated,
             "image_data_encoded": image_data_encoded,
             "image_data_encoded_sed_local": image_data_encoded_sed['local'],
             "image_data_encoded_sed_global": image_data_encoded_sed['global'],
             "image_data_encoded_host_spec": image_data_encoded_host_spec,
+            "dataset_version": dataset_version,
         },
         **bokeh_cutout_context,
         **user_warning(transient),
@@ -934,6 +872,29 @@ def acknowledgements(request):
 def team(request):
     context = {}
     return render(request, "team_members.html", context)
+
+
+@log_usage_metric()
+def status_monitor_proxy(request):
+    """Server-side pass-through for the status monitor API (it doesn't allow browser CORS reads)."""
+    if settings.SERVICE_MONITOR_API_URL == "":
+        return HttpResponse({}, content_type="application/json")
+    try:
+        data = cache.get("status_monitor_json")
+    except Exception:
+        logger.info("cache unavailable for status monitor, fetching directly")
+        data = None
+    if data is None:
+        try:
+            with urllib.request.urlopen(settings.SERVICE_MONITOR_API_URL, timeout=5) as resp:
+                data = resp.read()
+        except OSError:
+            return JsonResponse({"error": "status monitor unreachable"}, status=502)
+        try:
+            cache.set("status_monitor_json", data, 300)
+        except Exception:
+            pass
+    return HttpResponse(data, content_type="application/json")
 
 
 @log_usage_metric()

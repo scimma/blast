@@ -6,12 +6,138 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project (mostly) adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Types of changes:
+
 - `Added`: for new features.
 - `Changed`: for changes in existing functionality.
 - `Deprecated`: for soon-to-be removed features.
 - `Removed`: for now removed features.
 - `Fixed`: for any bug fixes.
 - `Security`: in case of vulnerabilities.
+
+## [3.1.5]
+
+### Added
+
+- Added Django URL router for favicon support
+
+## [3.1.4]
+
+### Changed
+
+- Improved error handling in TNS query function
+
+### Security
+
+- Updated dependencies to address several security vulnerabilities
+
+## [3.1.3]
+
+### Changed
+
+- Switched to the new [MAST Image Cutout Service](https://cutouts.mast.stsci.edu/docs/api/cutouts/async.html)
+  async API to download PanSTARRS data.
+- WISE images are now downloaded [from the AllWISE image data S3 bucket](https://irsa.ipac.caltech.edu/cloud_access/ibe_to_cloud_paths.html).
+- NED and SDSS redshift queries are now retried upon failure, using a new env var `QUERY_RETRIES` that acts
+  as a general setting for how many times to retry a failed remote request.
+- Removed the `QUERY_TIMEOUT` env var and introduced `TASK_LOCK_EXPIRATION_TIMES`, a comma-separated list of
+  timeout values in seconds, where each item in the list is a unique task lock name and the number of seconds,
+  separated by a colon. Include the name "default" to set a default value.
+  For example: `default:65,tns_query:30,ned_query:90` will use 30 sec and 90 sec for TNS and NED, but 65 sec
+  for all other task locks.
+
+### Fixed
+
+- If no service monitor URL is provided, the integration is gracefully disabled instead of displaying failed
+  connection errors.
+- Removed hard-coded value for number of image download attempts that was overriding `CUTOUT_DOWNLOAD_MAX_TRIES`.
+
+## [3.1.2]
+
+### Added
+
+- Added a status monitor indicator to the nav bar to alert users of any service incidents posted
+  on the external monitoring service configured in the settings.
+
+## [3.1.1]
+
+### Changed
+
+- Updated geckodriver to v0.37.1 to match Firefox
+- Silenced Bokeh warning messages for known empty plots
+
+### Fixed
+
+- Fixed variable initialization bug in `equal_dicts()`
+- Handle empty file paths in DatasetSerializer
+- Handle host aliases during dataset import
+- Restored missing S3 credentials for Celery Flower container in Docker Compose deployment
+
+### Removed
+
+- Disabled Silk profiler
+
+## [3.1.0]
+
+### Added
+
+- Added `FILTERS_CAN_FAIL` environment variable to allow image downloads to fail for specified filters
+  without blocking the workflow. The value is a comma-separated list; for example
+  `WISE_W1,WISE_W2,WISE_W3,WISE_W4`. This addresses an operational scenario where remote data
+  catalogs are intermittently or frequently inaccessible, which blocks the transient workflows that
+  researchers may want to complete in spite of missing some input data.
+
+## [3.0.0]
+
+### Added
+
+- Implemented a basic version control system for transient datasets. Tabular data exported by
+  `GET /api/dataset/[transient_name]` now includes a `metadata.dataset_version` field whose integer value
+  corresponds to the immutable dataset revision (DR) index. By default, the latest revision will be served.
+  API responses will be faster and cheaper because a DR is generated once by compiling relevant data objects
+  to create a DatasetRevision object that is subsequently served directly.
+  A `revision` API query parameter can be used, for example `GET /api/dataset/[transient_name]?revision=2`,
+  to request a specific dataset revision. Files are not version controlled; while a manifest of their
+  checksums is included in each dataset revision, previous versions of changed files are not stored for
+  subsequent retrieval.
+
+### Changed
+
+- **All API endpoints now require authentication**, even for read-only requests. A new API token system provides
+  the authentication mechanism, described on a new dedicated webpage `/token/` that also displays the user's API token.
+- Enabled pagination for API responses with a default page size of 100 objects. This changes the API response
+  schema for all the core data model query and filter endpoints, including `GET /api/transient`, `GET /api/aperture`,
+  `GET /api/cutout`, `GET /api/filter`, `GET /api/aperturephotometry`, `GET /api/sedfittingresult`, `GET /api/taskregister`,
+  `GET /api/task`, `GET /api/host`, `GET /api/alias`.
+- Cutout download filenames are now prefixed with the associated transient name (for example, `2026dkf_PanSTARRS_z.fits`
+  instead of `PanSTARRS_z.fits`).
+- PanSTARRS downloaded image file headers are modified to empty the `DATE` field, which is populated by the catalog
+  server with the timestamp of the download time. This ensures that the file checksum is a valid comparison method.
+- The MinIO object storage server used in the Docker Compose deployment was replaced with Garage due to the
+  change in MinIO business model and subsequent discontinuation of anonymous image downloads.
+- More service dependencies based on health checks were defined and revised for the Docker Compose deployment.
+- The unit test script was altered to ensure different tests run with independent, isolated databases.
+
+### Deprecated
+
+- The path to the Swagger UI powered API explorer, `/swagger-ui/`, will be removed in a future release, replaced by
+  `/api-explorer/` for the sake of consistency in terminology.
+
+### Fixed
+
+- Fixed a regression introduced in v2.0.0 causing the SED fit file download links on result pages to be effectively
+  randomized because the transient ID was used in the URL construction instead of the relevant `SEDFittingResult`
+  object ID.
+
+## [2.1.0]
+
+### Changed
+
+- Improved the usage metrics logging system to handle class-based views, including the individual Blast data
+  object endpoints and the transient dataset download endpoints.
+- Replaced Alias API view functions with ModelViewSet subclass for consistency with other data object API endpoints
+  and to benefit from the Django REST Framework. (While this API change is technically *not* backwards-compatible,
+  the nature of the `/api/alias/` functionality and its lack of known use to date justifies this "minor" violation
+  of semantic versioning.)
 
 ## [2.0.1]
 
@@ -147,14 +273,14 @@ Types of changes:
 
 ### Added
 
-- Added a new Alias model and corresponding API endpoint to store user-defined aliases for Transient 
+- Added a new Alias model and corresponding API endpoint to store user-defined aliases for Transient
   and Host objects. A rudimentary web interface for adding aliases was also created.
 - Added documentation on how to use the downloadable Blast data files.
 
 ### Changed
 
 - Host objects must now have unique `name` values. Since v1.11.0, the host matching task generates a
-  deterministic coordinate-based name in cases where no name value is provided by the catalogs. 
+  deterministic coordinate-based name in cases where no name value is provided by the catalogs.
 
 ### Fixed
 
@@ -173,14 +299,14 @@ Types of changes:
 
 ### Changed
 
-- The `HostMatch._run_process()` function was altered to treat any unhandled exception as a failure with a 
-  corresponding "failed" status message. Previously, an unhandled exception would result in a misleading 
+- The `HostMatch._run_process()` function was altered to treat any unhandled exception as a failure with a
+  corresponding "failed" status message. Previously, an unhandled exception would result in a misleading
   "no host match" status.
 - Additional logic was added to the host matching task to avoid creating duplicate `Host` objects: The host
-  information returned by Prost is compared against existing Host objects by cone search and by catalog information. 
+  information returned by Prost is compared against existing Host objects by cone search and by catalog information.
 - Updated the host information card displayed on result pages to include the new catalog information.
 - Replaced `on_delete=models.CASCADE` with `on_delete=models.SET_NULL` for the `User` and `Host`
-  objects associated with a `Transient` object. Transients should not be deleted in the event one or both 
+  objects associated with a `Transient` object. Transients should not be deleted in the event one or both
   of these associated objects are deleted.
 - Removed redundant call to `initialize_all_tasks_status()` in `reprocess_transient()`
 
@@ -250,7 +376,6 @@ Types of changes:
   `python manage.py blast_admin [custom_func]`.
 - Updated GitHub Action versions used in `.github/workflows/docker_image_workflow.yml`
 
-
 ## [1.9.2]
 
 ### Changed
@@ -276,7 +401,7 @@ Types of changes:
 
 ### Added
 
-- Implemented support for importing and exporting self-contained transient datasets in the form of 
+- Implemented support for importing and exporting self-contained transient datasets in the form of
   compressed archive files (.tar.gz), including API endpoint `/api/transient/export/[2026abc]/[all]`,
   where `2026abc` represents the target transient name and `all` is an optional parameter that will
   include the cutout and SED fit files in the generated archive file.
@@ -285,13 +410,13 @@ Types of changes:
   represents the target transient name and `all` is an optional parameter that will delete the cutout
   and SED fit files in addition to the transient database objects (e.g. `Cutout`, `Aperture`,
   `AperturePhotometry`, `SEDFittingResult` objects).
-- Dataset archive files for transients 2026dgt, 2026dix, and 2026dkf were added to the 
+- Dataset archive files for transients 2026dgt, 2026dix, and 2026dkf were added to the
   `app/entrypoints/blast-data.json` initial file manifest and uploaded to the public object store.
 
 ### Removed
 
-- Removed the 2010H, 2010ag, and 2010ai transient datasets from the data initialization routine. The 
-  associated database objects were removed from `app/host/migrations/0024_load_fixtures.py` and the 
+- Removed the 2010H, 2010ag, and 2010ai transient datasets from the data initialization routine. The
+  associated database objects were removed from `app/host/migrations/0024_load_fixtures.py` and the
   files were removed from the `app/entrypoints/blast-data.json` initial file manifest.
 
 ### Changed
@@ -356,7 +481,7 @@ Types of changes:
 
 ### Fixed
 
-- Fixed a bug in photometry caused by previously cropped images being used instead of downloading 
+- Fixed a bug in photometry caused by previously cropped images being used instead of downloading
   original data again from source catalogs when reprocessing a transient. Improved the cutout download
   function logic.
   
@@ -374,7 +499,7 @@ Types of changes:
   
 ### Changed
 
-- Added a custom sorting function for the transient table "discovery date" column that 
+- Added a custom sorting function for the transient table "discovery date" column that
   always sorts transients lacking discovery dates last whether ascending or descending.
 - Revised the data initialization routine to compare test transient dataset files (e.g. 2010H)
   without downloading them by S3 etag checksum, and, if a file needs to be installed, only
@@ -399,7 +524,7 @@ Types of changes:
 
 - Fixed regression that broke SED fitting result display
 - Fixed variable initialization bug in `host.prospector.build_obs()`
-- Fixed bug where result page renders can fail due to `None` type for `global_aperture` 
+- Fixed bug where result page renders can fail due to `None` type for `global_aperture`
   because of an unhandled possibility in the `select_aperture()` function.
 - Fixed bug in `tns_data_ingestion()` that caused the task to fail if there are no active tasks.
 
@@ -413,7 +538,7 @@ Types of changes:
 
 ### Changed
 
-- Changed the result pages to display lightweight "thumbnail" images instead of downloading the 
+- Changed the result pages to display lightweight "thumbnail" images instead of downloading the
   files and rendering the Bokeh plots. Clicking on a thumbnail triggers the Bokeh render via an AJAX
   request and replaces the thumbnail with the interactive plot. This will reduce the page load
   time and reduce system load on the API server replicas.
@@ -422,24 +547,24 @@ Types of changes:
   reusable functions.
 - The task status table on the result pages now orders tasks by order of their execution.
 - The workflow structure was altered to incorporate the new tasks, and due to a shortcoming of the
-  Celery Canvas system (see https://github.com/celery/celery/issues/893 and 
+  Celery Canvas system (see https://github.com/celery/celery/issues/893 and
   https://github.com/celery/celery/issues/4562), the new structure will not in general run as fast as its
   optimal DAG.
 - Improved temporary file handling and cleanup:
-  - Temporary server-side downloads from the object store use ephemeral `tmp` directories in the 
+  - Temporary server-side downloads from the object store use ephemeral `tmp` directories in the
     responding API server replica container instead of in the shared data volume.
   - The periodic garbage collection task now removes unneeded files regardless of free space.
 
 ### Removed
 
 - Removed the unnecessary "Transient information" workflow task.
-- Hid the workflow diagram from the result pages until a more automated method is devised 
+- Hid the workflow diagram from the result pages until a more automated method is devised
   to generate it when the workflow structure changes.
 - Removed "Transient information" task from `app/host/fixtures/test/test_2010H_onefilter.yaml` so unit tests pass.
 
 ## [1.7.3]
 
-### Changedeven if there is sufficient 
+### Changedeven if there is sufficient
 
 - Increased transient name length limit from 20 to 64 characters
 - Updated to version `actions/checkout@v6` for GitHub CI/CD
