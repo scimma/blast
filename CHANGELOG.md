@@ -14,6 +14,13 @@ Types of changes:
 - `Fixed`: for any bug fixes.
 - `Security`: in case of vulnerabilities.
 
+## [3.1.7]
+
+### Fixed
+
+- Fixed the broken periodic function `IngestMissedTNSTransients` and improved the algorithm. One improvement
+  was triggering the reprocessing of existing transients whose information was updated based on the TNS response.
+
 ## [3.1.6]
 
 ### Changed
