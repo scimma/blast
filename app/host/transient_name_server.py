@@ -269,7 +269,7 @@ def update_blast_transient(blast_transient, tns_staging_transient):
 
     names_match = blast_transient.name == tns_staging_transient["name"]
     ids_match = blast_transient.tns_id == tns_staging_transient["objid"]
-
+    was_updated = False
     if names_match and ids_match:
         for blast_attribute, staging_attribute in mapping.items():
             blast_value = getattr(blast_transient, blast_attribute)
@@ -279,8 +279,10 @@ def update_blast_transient(blast_transient, tns_staging_transient):
                 pass
             else:
                 setattr(blast_transient, blast_attribute, staging_value)
+                was_updated = True
 
         blast_transient.save()
+    return was_updated
 
 
 def build_tns_header(tns_bot_id, tns_bot_name):

@@ -1,4 +1,6 @@
 import os
+import json
+from pandas import isna
 from celery import shared_task
 from dateutil import parser
 from django.conf import settings
@@ -115,34 +117,54 @@ class TNSDataIngestion(SystemTaskRunner):
 
 
 class IngestMissedTNSTransients(SystemTaskRunner):
-    def run_process(self):
+    def run_process(self, days=1):
         """
-        Gets missed transients from tns and update them using the daily staging csv
+        Gets missed transients from TNS and update them using the daily staging CSV
+        Ref: https://www.wis-tns.org/content/tns-getting-started#Daily%20CSV%20staging/
         """
-        yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+        yesterday = datetime.now(timezone.utc) - timedelta(days=days)
         date_string = tns_staging_file_date_name(yesterday)
         data = get_daily_tns_staging_csv(
             date_string,
             tns_credentials=get_tns_credentials(),
             save_dir=settings.TNS_STAGING_ROOT,
         )
-        saved_transients = Transient.objects.all()
-
-        for _, transient in data.iterrows():
-            # if transient exists update it
+        saved_transients = Transient.objects.filter(name__in=[transient["name"] for _, transient in data.iterrows()])
+        for transient in data.itertuples(index=False):
+            # Convert the dataframe record to a dictionary for compatibility with existing functions
+            transient_dict = {
+                key: (None if isna(value) else value)
+                for key, value in transient._asdict().items()
+            }
+            logger.info(f'Transient from TNS daily staging table: {json.dumps(transient_dict)}')
             try:
-                blast_transient = saved_transients.get(
-                    name__exact=transient["name"])
-                update_blast_transient(blast_transient, transient)
-            # if transient does not exist add it
+                # if transient exists update it
+                blast_transient = saved_transients.get(name__exact=transient.name)
+                logger.info(f'Updating existing transient: "{transient.name}"')
+                was_updated = update_blast_transient(blast_transient, transient_dict)
+                # TODO: Determine what values have changed and reset individual workflow tasks to "not processed" so
+                #       that the more efficient retriggering function can be used instead of reprocessing.
+                if was_updated:
+                    logger.info(f'Updates were made to transient "{transient.name}". Reprocessing.')
+                    reprocess_transient(transient_name=blast_transient.name)
+                else:
+                    logger.info(f'No updates were made to transient "{transient.name}"')
             except Transient.DoesNotExist:
-                blast_transient = tns_staging_blast_transient(transient)
+                # if transient does not exist add it
+                logger.info(f'Adding new transient: "{transient.name}"')
+                blast_transient = tns_staging_blast_transient(transient_dict)
                 blast_transient.save()
                 transient_workflow.delay(transient.name)
+            except Exception as err:
+                logger.error(rf'Error processing TNS transient "{transient.name}": {err}')
 
     @property
     def task_name(self):
         return "Ingest missed TNS transients"
+
+    @property
+    def task_frequency_seconds(self):
+        return 86400
 
     @property
     def task_initially_enabled(self):
