@@ -20,6 +20,7 @@ from host.transient_tasks import generate_thumbnail_host_spec
 from host.transient_tasks import final_progress
 from sparcl.client import SparclClient
 from sparcl.exceptions import TooManyRequests
+from django_celery_beat.models import PeriodicTask, IntervalSchedule
 
 
 def log_json(msg, level='info', data=None):
@@ -38,20 +39,27 @@ def show_usage_log_buffer():
     print(logs)
 
 
-def update_periodic_task():
-    from django_celery_beat.models import PeriodicTask, IntervalSchedule
+def list_periodic_tasks():
+    for task in PeriodicTask.objects.all():
+        print(f'Periodic task: {task} [{'enabled' if task.enabled else 'disabled'}]')
 
-    search = PeriodicTask.objects.all()
-    for task in search:
-        print(f'task: {task}')
-        if task.name in [
-            # 'Usage log roller',
-        ]:
-            interval, created = IntervalSchedule.objects.get_or_create(period=IntervalSchedule.SECONDS,
-                                                                       every=999999)
-            task.interval = interval
-            # task.save()
-            print(f'updated: {task}')
+
+def update_periodic_task(task_name='', interval=None, enabled=None):
+    """Toggle periodic task activation and/or update timing interval."""
+    task = PeriodicTask.objects.filter(name__exact=task_name).last()
+    if not task:
+        return
+    print(f'Periodic task: {task} [{'enabled' if task.enabled else 'disabled'}]')
+    if interval is not None:
+        interval, created = IntervalSchedule.objects.get_or_create(period=IntervalSchedule.SECONDS, every=interval)
+        task.interval = interval
+    if enabled is not None:
+        task.enabled = enabled
+    if (interval is not None) or (enabled is not None):
+        task.save()
+        print(f'Updated: {task} [{'enabled' if task.enabled else 'disabled'}]')
+    else:
+        print('No changes made.')
 
 
 def delete_transient_list(transients_to_delete=[]):
