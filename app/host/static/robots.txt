@@ -6,6 +6,8 @@ Disallow: /reprocess_transient/
 Disallow: /issue_handling/
 Disallow: /healthz/
 Disallow: /cutout_fits_plot/
+Disallow: /fit_ellipse/
+Disallow: /update_global_aperture/
 Disallow: /fetch_sed_plot/
 Disallow: /fetch_host_spectrum_plot/
 Disallow: /api/

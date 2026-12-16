@@ -7,6 +7,17 @@
 
 <!-- body -->
 {% block body %}
+<div id="aperture-edit-dialog" class="d-none flex-column align-items-center">
+    <div id="aperture-edit-question">
+        <p>Warning: This will trigger a recalculation of affected quantities and generate a new dataset revision.</p>
+        <p>Update global aperture?</p>
+    </div>
+    <div id="aperture-edit-status" style="display: none;"></div>
+    <div id="aperture-edit-btns">
+        <button id="aperture-edit-confirm" class="btn btn-light mx-3 my-2" type="button">Update</button>
+        <button id="aperture-edit-cancel" class="btn btn-primary mx-3 my-2" type="button">Cancel</button>
+    </div>
+</div>
 <div id="cutout-img-div" class="d-flex justify-content-center align-items-center">
     <div id="cutout-loader-mask" class="loader-mask"></div>
     <div id="loading-indicator" class="loader"></div>
@@ -72,6 +83,17 @@
     #cutout-img-button {
         background: transparent;
         border: none !important;
+    }
+
+    #aperture-edit-question {
+        background-color: #d15e00;
+        color: white;
+        text-align: center;
+        padding: 1rem;
+        margin-bottom: 1rem;
+        font-size: larger;
+        font-weight: bold;
+        border-radius: 1rem;
     }
 </style>
 <div id="bokeh-cutout-script-wrapper"></div>

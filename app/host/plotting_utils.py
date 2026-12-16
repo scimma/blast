@@ -1,8 +1,6 @@
-import math
 import os
 from math import pi
 from packaging.version import Version
-
 import numpy as np
 import pandas as pd
 import prospect.io.read_results as reader
@@ -13,8 +11,8 @@ from astropy.visualization import AsinhStretch
 from astropy.visualization import PercentileInterval
 from astropy.wcs import WCS
 from bokeh.embed import components
+from host.aperture_utils import activate_aperture_editor
 from bokeh.layouts import gridplot
-# from bokeh.models import ColumnDataSource
 from bokeh.models import HoverTool
 from bokeh.models import LabelSet
 from bokeh.models import Range1d
@@ -32,24 +30,6 @@ from host.object_store import ObjectStore
 from django.conf import settings
 from bokeh.core.validation import silence
 from bokeh.core.validation.warnings import MISSING_RENDERERS
-
-# import extinction
-# from bokeh.models import Circle
-# from bokeh.models import Cross
-# from bokeh.models import Ellipse
-# from bokeh.models import Grid
-# from bokeh.models import Legend
-# from bokeh.models import LinearAxis
-# from bokeh.models import LogColorMapper
-# from bokeh.models import Plot
-# from bokeh.models import Scatter
-# from bokeh.plotting import show
-# from host.catalog_photometry import filter_information
-# from host.host_utils import survey_list
-# from host.photometric_calibration import mJy_to_maggies
-# from host.prospector import build_model
-
-# from .models import Aperture
 
 from host.log import get_logger
 logger = get_logger(__name__)
@@ -139,7 +119,7 @@ def plot_image_grid(image_dict, apertures=None):
     return {"bokeh_cutout_script": script, "bokeh_cutout_div": div}
 
 
-def plot_cutout_image(cutout=None, transient=None, global_aperture=None, local_aperture=None):
+def plot_cutout_image(cutout=None, transient=None, global_aperture=None, local_aperture=None, can_edit_aperture=False):
     def generate_plot(fig, image_data):
         hide_loading_indicator = CustomJS(args=dict(), code="""
             document.getElementById('loading-indicator').style.display = "none";
@@ -240,6 +220,9 @@ def plot_cutout_image(cutout=None, transient=None, global_aperture=None, local_a
                 "legend_label": f"Global Aperture ({title})",
             },
         )
+        # Add aperture editing tool if the user has permission
+        if can_edit_aperture:
+            activate_aperture_editor(fig, transient.name, cutout_fits_path, global_aperture[0].name)
 
     if local_aperture.exists():
         plot_aperture(

@@ -14,6 +14,13 @@ Types of changes:
 - `Fixed`: for any bug fixes.
 - `Security`: in case of vulnerabilities.
 
+## [unreleased]
+
+### Added
+
+- Added an interactive global aperture editing tool to the image data viewer panel, which allows an authorized
+  user to manually specify a new global aperture by drawing a freehand curve.
+
 ## [3.1.7]
 
 ### Fixed

@@ -1,5 +1,6 @@
 import django_filters
 import os
+import json
 import csv
 import io
 import base64
@@ -44,6 +45,7 @@ from host.tables import TransientTable
 from host.tasks import import_transient_list
 from host.tasks import retrigger_transient
 from host.object_store import ObjectStore
+from host.aperture_utils import fit_ellipse_to_point_list, update_aperture_from_fit
 # from silk.profiling.profiler import silk_profile
 from django.template.loader import render_to_string
 from django.conf import settings
@@ -52,6 +54,7 @@ from host.decorators import log_usage_metric
 from host.host_utils import ARCSEC_DEC_IN_DEG
 from host.host_utils import ARCSEC_RA_IN_DEG
 from host.host_utils import select_cutout_aperture
+
 from host.log import get_logger
 logger = get_logger(__name__)
 
@@ -842,6 +845,7 @@ def results(request, transient_name):
                     transient=transient,
                     global_aperture=global_aperture.prefetch_related(),
                     local_aperture=local_aperture.prefetch_related(),
+                    can_edit_aperture=request.user.has_perm("host.upload_transient"),
                 )
             except Exception as err:
                 logger.error(f'''Error rendering cutout plot: {err}''')
@@ -1142,5 +1146,80 @@ def cutout_fits_plot(request):
             transient=transient,
             global_aperture=global_aperture.prefetch_related(),
             local_aperture=local_aperture.prefetch_related(),
+            can_edit_aperture=request.user.has_perm("host.upload_transient"),
         )
         return JsonResponse(bokeh_context)
+
+
+@log_usage_metric()
+def fit_ellipse(request):
+    """Fits an ellipse to an input curve defined by discrete points using a least squares fit."""
+    if request.method != 'POST':
+        return JsonResponse(status=400, data={'Method not allowed.'})
+    try:
+        payload = json.loads(request.body)
+        points = payload["points"]
+        logger.debug(points[:3])
+    except (json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError):
+        return JsonResponse({"error": "Expected JSON containing a points field."}, status=400)
+    fit = fit_ellipse_to_point_list(points)
+    if fit:
+        fit['status'] = 'success'
+    else:
+        fit = {'status': 'failure'}
+    response = fit
+    logger.debug(json.dumps(response))
+    return JsonResponse(response)
+
+
+@log_usage_metric()
+def update_global_aperture(request):
+    """Updates the global aperture geometry to match a user-drawn ellipse."""
+    if request.method != 'POST':
+        return JsonResponse(status=400, data={'Method not allowed.'})
+    try:
+        payload = json.loads(request.body)
+        center = payload["center"]
+        major_vertices = payload["major_vertices"]
+        minor_vertices = payload["minor_vertices"]
+        transient_name = payload["transient_name"]
+        cutout_fits_path = payload["cutout_fits_path"]
+        aperture_name = payload["aperture_name"]
+    except (json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError) as err:
+        return JsonResponse({"error": rf"Error parsing input JSON: {err}"}, status=400)
+    # Compile fit parameters and update aperture
+    logger.debug(f'Updating global aperture for transient "{transient_name}": '
+                 f'center: {center}, vertices: {major_vertices}, {minor_vertices}')
+    update_aperture_from_fit(aperture_name=aperture_name,
+                             cutout_fits_path=cutout_fits_path,
+                             fit={'center': center,
+                                  'major_vertices': major_vertices,
+                                  'minor_vertices': minor_vertices,
+                                  })
+    # Delete the existing thumbnail so the new aperture is visible immediately upon page reload
+    object_key = os.path.join(settings.S3_BASE_PATH,
+                              cutout_fits_path.replace(".fits", ".jpg").strip('/'))
+    s3 = ObjectStore()
+    if s3.object_exists(object_key):
+        logger.info(f'''Removing obsolete thumbnail image: "{object_key}".''')
+        s3.delete_object(path=object_key)
+    else:
+        logger.debug(f'''Cutout file not found: "{object_key}".''')
+    # Set affected workflow tasks to "not processed" and retrigger the workflow
+    logger.debug(f'Resetting affected workflow tasks and retriggering transient "{transient_name}"')
+    not_processed_status = Status.objects.get(message__exact="not processed")
+    processed_status = Status.objects.get(message__exact="processed")
+    update_task_statuses = {
+        'Global aperture construction': processed_status,
+        'Global aperture photometry': not_processed_status,
+        'Validate global photometry': not_processed_status,
+        'Global host SED inference': not_processed_status,
+        'Generate thumbnail final': not_processed_status,
+        'Generate thumbnail SED global': not_processed_status,
+    }
+    for task_name, status in update_task_statuses.items():
+        tr = TaskRegister.objects.get(transient__name=transient_name, task__name=task_name)
+        tr.status = status
+        tr.save()
+    retrigger_transient.delay(transient_name=transient_name)
+    return JsonResponse({"message": f'Aperture {aperture_name} updated and transient workflow retriggered.'})
