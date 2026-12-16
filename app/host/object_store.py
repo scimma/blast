@@ -115,6 +115,17 @@ class ObjectStore:
             object_name=key)
         return response.stream(32 * 1024)
 
+    def delete_object(self, path=""):
+        key = path.strip('/')
+        logger.debug(f'Deleting object "{key}"')
+        try:
+            logger.debug(f'Deleting object "{key}"')
+            self.client.remove_object(
+                bucket_name=self.bucket,
+                object_name=key)
+        except Exception as err:
+            logger.error(f"Error deleting object: {err}")
+
     def download_object(self, path="", file_path="", version_id="", max_retries=5):
         path = path.strip('/')
         kwargs = {
