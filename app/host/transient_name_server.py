@@ -40,7 +40,6 @@ def query_tns(data, headers, search_url):
     """
     response_message = ""
     response_id_code = 0
-    data = []
     response_reset_time = 60
     try:
         response = requests.post(search_url, headers=headers, data=data)
