@@ -18,6 +18,7 @@ Types of changes:
 
 ### Fixed
 
+- Fixed a regression that stripped the API key from TNS requests.
 - Fixed the broken periodic function `IngestMissedTNSTransients` and improved the algorithm. One improvement
   was triggering the reprocessing of existing transients whose information was updated based on the TNS response.
 
